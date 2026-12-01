@@ -13,7 +13,7 @@ go run . totp <secret>
 
 | Command | What it does |
 |---|---|
-| `seed` | Creates app A (origin `http://localhost:5173`) and app B, both `Offline`, with PKCE on and the 2FA policy `disabled`. Registers one password user on app A and enrols TOTP through `/user/2fa/setup/*`. Prints the app IDs, the user, the TOTP secret and its settings, and writes them to `seed.json`. Each run makes new apps and a new user. |
+| `seed` | Creates app A (origin `http://localhost:5173`, or `--origin`) and app B, both `Offline`, with PKCE on and the 2FA policy `disabled`. Registers one password user on app A and enrols TOTP through `/user/2fa/setup/*`. Prints the app IDs, the user, the TOTP secret and its settings, and writes them to `seed.json`. Each run makes new apps and a new user. |
 | `tokens` | Signs in on app A (`aal1.jwt`, `aal1.refresh`), upgrades that session with TOTP on `/auth/refresh` (`aal2.jwt`), and signs in on app B (`wrong-aud.jwt`). Writes the `tokens.json` manifest and prints `T0`, the `auth_time` of `aal2.jwt`. |
 | `totp [--algorithm SHA1] [--digits 6] [--period 30] <secret>` | Waits for the next TOTP period and prints its code for a TOTP secret. The flags come before the secret. |
 
@@ -45,6 +45,7 @@ An app with PKCE off returns the tokens at once, and devtool uses them.
 | Flag | Default | Commands | Meaning |
 |---|---|---|---|
 | `--server` | `http://localhost:8765` | `seed`, `tokens` | The Passflow base URL |
+| `--origin` | `http://localhost:5173` | `seed` | The browser origin both apps allow |
 | `--key` | `test-management-key` | `seed` | The management key from `passflow.yaml` |
 | `--out` | `.out` | `seed`, `tokens` | Where the files go. Git ignores the default, because they hold credentials. |
 | `--algorithm` | `SHA1` | `totp` | The HMAC hash: `SHA1`, `SHA256` or `SHA512` |

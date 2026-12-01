@@ -19,7 +19,7 @@ const (
 	defaultServer = "http://localhost:8765"
 	defaultKey    = "test-management-key"
 	defaultOut    = ".out"
-	browserOrigin = "http://localhost:5173"
+	defaultOrigin = "http://localhost:5173"
 
 	seedFile     = "seed.json"
 	manifestFile = "tokens.json"
@@ -77,17 +77,18 @@ func runSeed(args []string) error {
 	flags := flag.NewFlagSet("seed", flag.ContinueOnError)
 	server := flags.String("server", defaultServer, "Passflow base URL")
 	key := flags.String("key", defaultKey, "management key")
+	origin := flags.String("origin", defaultOrigin, "the browser origin app A and app B allow")
 	out := flags.String("out", defaultOut, "output directory")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 
 	api := newAPI(*server)
-	appA, err := api.createApp(*key, "Resource server example, app A")
+	appA, err := api.createApp(*key, "Resource server example, app A", *origin)
 	if err != nil {
 		return fmt.Errorf("create app A: %w", err)
 	}
-	appB, err := api.createApp(*key, "Resource server example, app B")
+	appB, err := api.createApp(*key, "Resource server example, app B", *origin)
 	if err != nil {
 		return fmt.Errorf("create app B: %w", err)
 	}

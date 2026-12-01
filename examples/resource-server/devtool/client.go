@@ -90,11 +90,11 @@ func newAPI(baseURL string) *api {
 	}
 }
 
-func (a *api) createApp(managementKey, name string) (string, error) {
+func (a *api) createApp(managementKey, name, origin string) (string, error) {
 	var created struct {
 		ID string `json:"id"`
 	}
-	body := fmt.Sprintf(appTemplate, name, browserOrigin, browserOrigin)
+	body := fmt.Sprintf(appTemplate, name, origin, origin)
 	headers := map[string]string{headerKey: managementKey}
 	if err := a.post("/management/apps", headers, body, &created); err != nil {
 		return "", err
