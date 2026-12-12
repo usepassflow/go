@@ -1,6 +1,6 @@
 # Build from the directory of the passflow-go module:
 #   docker build -f examples/mcp-server/Dockerfile -t passflow-sample-mcp .
-FROM golang:1.27.5-alpine3.24 AS builder
+FROM golang:1.27-alpine AS builder
 WORKDIR /module
 COPY . .
 WORKDIR /module/examples/mcp-server
