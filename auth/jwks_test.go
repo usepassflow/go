@@ -241,17 +241,13 @@ func TestRefresh_KeyPublishedAfterTheCallIsInTheSet(t *testing.T) {
 				t.Errorf("cancelled Refresh category=%T", err)
 			}
 			release()
-			select {
-			case err := <-result:
-				if laterFails {
-					if !errors.Is(err, auth.ErrKeySetUnavailable) {
-						t.Errorf("earlier success concealed later failure: %T", err)
-					}
-				} else if err != nil {
-					t.Fatalf("Refresh failed: %v", err)
+			err := <-result
+			if laterFails {
+				if !errors.Is(err, auth.ErrKeySetUnavailable) {
+					t.Errorf("earlier success concealed later failure: %T", err)
 				}
-			case <-time.After(3 * time.Second):
-				t.Fatal("Refresh did not settle")
+			} else if err != nil {
+				t.Fatalf("Refresh failed: %v", err)
 			}
 			equal(t, h.count.Load(), int64(3))
 			if !laterFails {

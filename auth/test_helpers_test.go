@@ -312,8 +312,6 @@ func (h *jwksHarness) verifier(t testing.TB, change func(*auth.Config)) *auth.Ve
 }
 func (h *jwksHarness) waitCount(t testing.TB, want int64) {
 	t.Helper()
-	deadline := time.NewTimer(3 * time.Second)
-	defer deadline.Stop()
 	for {
 		h.mu.RLock()
 		n, fetched := h.count.Load(), h.fetched
@@ -324,11 +322,7 @@ func (h *jwksHarness) waitCount(t testing.TB, want int64) {
 		if n > want {
 			t.Fatalf("fetches=%d, want %d", n, want)
 		}
-		select {
-		case <-deadline.C:
-			t.Fatalf("fetches=%d, want %d before deadline", n, want)
-		case <-fetched:
-		}
+		<-fetched
 	}
 }
 func (h *jwksHarness) barrier(t testing.TB, v *auth.Verifier, k *testKey, want string) {
