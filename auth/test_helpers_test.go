@@ -231,18 +231,22 @@ type jwksHarness struct {
 	body   []byte
 	status int
 	block  <-chan struct{}
+	// fetched is closed, and replaced, when a fetch arrives.
+	fetched chan struct{}
 }
 
 func newJWKSHarness(t testing.TB, keys ...*testKey) *jwksHarness {
 	t.Helper()
-	h := &jwksHarness{status: http.StatusOK}
+	h := &jwksHarness{status: http.StatusOK, fetched: make(chan struct{})}
 	h.setTime(1700000000)
 	h.publish(t, keys...)
 	h.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.mu.RLock()
+		h.mu.Lock()
 		body, status, block := bytes.Clone(h.body), h.status, h.block
-		h.mu.RUnlock()
 		h.count.Add(1)
+		close(h.fetched)
+		h.fetched = make(chan struct{})
+		h.mu.Unlock()
 		if block != nil {
 			select {
 			case <-block:
@@ -310,10 +314,10 @@ func (h *jwksHarness) waitCount(t testing.TB, want int64) {
 	t.Helper()
 	deadline := time.NewTimer(3 * time.Second)
 	defer deadline.Stop()
-	tick := time.NewTicker(time.Millisecond)
-	defer tick.Stop()
 	for {
-		n := h.count.Load()
+		h.mu.RLock()
+		n, fetched := h.count.Load(), h.fetched
+		h.mu.RUnlock()
 		if n == want {
 			return
 		}
@@ -323,7 +327,7 @@ func (h *jwksHarness) waitCount(t testing.TB, want int64) {
 		select {
 		case <-deadline.C:
 			t.Fatalf("fetches=%d, want %d before deadline", n, want)
-		case <-tick.C:
+		case <-fetched:
 		}
 	}
 }

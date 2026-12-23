@@ -29,16 +29,15 @@ func verifyUnknown(t testing.TB, v *auth.Verifier, key *testKey, outcome string)
 	}
 	requireOutcome(t, c, err, outcome, reason)
 }
+
+// promptVerify verifies raw on a context that has already ended: a request
+// that waited for a fetch would fail with it.
 func promptVerify(t testing.TB, v *auth.Verifier, raw string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
-	defer cancel()
-	start := time.Now()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
 	c, err := v.Verify(ctx, raw)
 	requireOutcome(t, c, err, "ok", "")
-	if time.Since(start) >= time.Second {
-		t.Fatal("known key waited for background fetch")
-	}
 }
 
 // A successful reload replaces the set; it never accumulates retired keys.
@@ -106,22 +105,18 @@ func TestJWKS_VerifyReturnsWhileRefreshHangs(t *testing.T) {
 	h.setTime(1700000601)
 	promptVerify(t, v, raw)
 	h.waitCount(t, 2)
+	// The refresh is held, so a request that waited for it would end with ctx.
+	ctx, cancel := context.WithDeadline(context.Background(), time.Unix(1, 0))
+	defer cancel()
 	results := make(chan error, 12)
 	for range 12 {
-		go func() { _, err := v.Verify(context.Background(), raw); results <- err }()
+		go func() { _, err := v.Verify(ctx, raw); results <- err }()
 	}
 	for range 12 {
-		select {
-		case err := <-results:
-			if err != nil {
-				t.Fatalf("known key failed: %v", err)
-			}
-		case <-time.After(400 * time.Millisecond):
-			t.Fatal("known key stalled on refresh")
+		if err := <-results; err != nil {
+			t.Fatalf("known key failed: %v", err)
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
-	defer cancel()
 	_, err := v.Verify(ctx, signToken(t, key, happyClaims(), map[string]any{"kid": "unknown"}))
 	if !errors.Is(err, auth.ErrKeySetUnavailable) {
 		t.Fatalf("unknown kid deadline category=%T", err)
