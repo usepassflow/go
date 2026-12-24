@@ -36,16 +36,41 @@ type testKey struct {
 	jwk     map[string]any
 }
 
+var (
+	rsaMu   sync.Mutex
+	rsaFree = map[int][]*rsa.PrivateKey{} // by size in bits
+)
+
+// rsaTestKey is an RSA key that no other running test or subtest holds. Generating one
+// takes a random time, so a key goes back to the pool when its test ends, for the next.
+func rsaTestKey(t testing.TB, bits int) *rsa.PrivateKey {
+	t.Helper()
+	rsaMu.Lock()
+	defer rsaMu.Unlock()
+	var key *rsa.PrivateKey
+	if free := rsaFree[bits]; len(free) > 0 {
+		key, rsaFree[bits] = free[len(free)-1], free[:len(free)-1]
+	} else {
+		var err error
+		if key, err = rsa.GenerateKey(rand.Reader, bits); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		rsaMu.Lock()
+		defer rsaMu.Unlock()
+		rsaFree[bits] = append(rsaFree[bits], key)
+	})
+	return key
+}
+
 func generateTestKey(t testing.TB, kty, id string, bits int) *testKey {
 	t.Helper()
 	k := &testKey{id: id}
 	enc := base64.RawURLEncoding.EncodeToString
 	switch kty {
 	case "RSA":
-		key, err := rsa.GenerateKey(rand.Reader, bits)
-		if err != nil {
-			t.Fatal(err)
-		}
+		key := rsaTestKey(t, bits)
 		k.private, k.method = key, jwt.SigningMethodRS256
 		k.jwk = map[string]any{"kid": id, "kty": "RSA", "n": enc(key.N.Bytes()), "e": enc(big.NewInt(int64(key.E)).Bytes())}
 	case "EC":
