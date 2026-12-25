@@ -30,7 +30,7 @@ Passflow accepts each TOTP code once, so `tokens` and `totp` never send the code
 period, which enrolment or an earlier command may have used. Each waits for the next period to
 begin, up to one period, and uses that period's code.
 
-Every sign-in sends the scopes `offline` and `id`. Passflow issues a refresh token and a `sid` only
+Every sign-in sends the scopes `offline` and `openid`. Passflow issues a refresh token and a `sid` only
 when `offline` is requested and the app is `Offline`, and an upgrade needs both.
 
 Every registration and sign-in uses PKCE, as a browser app does. Devtool creates a random

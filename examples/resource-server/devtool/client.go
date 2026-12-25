@@ -47,15 +47,15 @@ const (
   "redirect_urls": ["%s"],
   "origins": ["%s"],
   "registration_allowed": true,
-  "default_scopes": ["id", "offline"],
+  "default_scopes": ["openid", "offline"],
   "create_tenant_on_registration": "always",
   "two_factor_settings": {"policy": "disabled"},
   "auth_strategies": [
     {"type": "internal", "strategy": {"identity": "email", "challenge": "password", "transport": "none"}}
   ]
 }`
-	registerTemplate = `{"user":{"email":"%s","password":"%s"},"create_tenant":true,"scopes":["offline","id"],"code_challenge":"%s"}`
-	signInTemplate   = `{"email":"%s","password":"%s","scopes":["offline","id"],"code_challenge":"%s"}`
+	registerTemplate = `{"user":{"email":"%s","password":"%s"},"create_tenant":true,"scopes":["offline","openid"],"code_challenge":"%s"}`
+	signInTemplate   = `{"email":"%s","password":"%s","scopes":["offline","openid"],"code_challenge":"%s"}`
 	exchangeTemplate = `{"authz_code":"%s","verifier":"%s"}`
 	upgradeTemplate  = `{"upgrade":{"type":"totp","assertion":{"code":"%s"}}}`
 	confirmTemplate  = `{"code":"%s"}`

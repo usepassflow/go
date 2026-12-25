@@ -3,12 +3,15 @@ package auth
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 )
 
 // Authenticate verifies the presented token and puts its claims in the request context, replacing
 // any already there. A missing token is a 401 Bearer, a rejected token a 401 invalid_token, and an
-// unavailable key set a 503 with no challenge.
+// unavailable key set a 503 with no challenge. With [Config.Cookie], a request without a Bearer token
+// may present the app's access token cookie, and a page that may not use it gets a 403 with no
+// challenge.
 func (v *Verifier) Authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		authenticated, _, ok := v.authenticate(w, r)
@@ -137,11 +140,24 @@ func (v *Verifier) onDemand(passes check) func(http.Handler) http.Handler {
 // answered the request when ok is false.
 func (v *Verifier) authenticate(w http.ResponseWriter, r *http.Request) (*http.Request, *Claims, bool) {
 	token, err := BearerToken(r)
+	fromCookie := false
+	if err != nil && v.cookie != nil {
+		if token = v.cookie.token(r); token != "" {
+			if !v.cookie.allowed(r) {
+				writeRejection(w, http.StatusForbidden, "")
+				return nil, nil, false
+			}
+			fromCookie, err = true, nil
+		}
+	}
 	if err != nil {
 		writeRejection(w, http.StatusUnauthorized, v.resource.unauthorized(challengeMissingToken))
 		return nil, nil, false
 	}
 	claims, err := v.Verify(r.Context(), token)
+	if err == nil && fromCookie && !slices.Contains(claims.Audience, v.cookie.appID) {
+		err = rejection(ReasonAudience)
+	}
 	if err != nil {
 		if errors.Is(err, ErrKeySetUnavailable) {
 			writeRejection(w, http.StatusServiceUnavailable, "")

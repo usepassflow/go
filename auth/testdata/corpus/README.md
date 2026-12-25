@@ -14,13 +14,17 @@ emits, the row is wrong.
 | `challenges.json` | 1 | exact `WWW-Authenticate` bytes | `cases`, `authentication_failures` |
 | `acr-levels.json` | 1 | the ACR ordinal table, per consumer | `cases`, `comparisons` |
 | `freshness.json` | 2 | the `auth_time` decision and what freshness constructors accept | `cases`, `max_age_input` |
-| `token-validation.json` | 2 | verifier outcomes, bearer extraction, verifier-bound claim reuse | `cases`, `authorization_header`, `composition` |
-| `config.json` | 2 | verifier constructor rejections and acceptances | `cases` |
+| `token-validation.json` | 3 | verifier outcomes, bearer extraction, verifier-bound claim reuse, the `scope` and `tenants` claims | `cases`, `authorization_header`, `composition` |
+| `config.json` | 3 | verifier constructor rejections and acceptances, including cookie options | `cases` |
+| `csrf_cases.json` | 1 (server format) | cross-site request forgery checks | `policies` (object), `cases` |
+| `origins.json` | 1 | origin grammar and canonicalization | `cases` |
+| `cookies.json` | 1 | access-cookie selection and refresh-cookie signing | `cases` |
+| `refresh.json` | 1 | refresh URL and client address validation | `passflow_url`, `client_ip` |
 | `key-acceptance.json` | 1 | what a reload does with a public key that is wrong, or a body that is not valid text | `cases`, `body` |
 
 ## Versioning
 
-Every file carries `corpus_version`, and every consumer asserts the version it was written
+Except for `csrf_cases.json`, every file carries `corpus_version`, and every consumer asserts the version it was written
 against. The number belongs to the file, so a bump in one file does not touch a consumer of
 another. Bump it when a row's expected result changes, when a field is renamed or removed, or
 when a field's meaning changes. Adding a row that the stated rules already decide does not bump
@@ -47,8 +51,9 @@ fail it.
 - **Reading `js_sdk.level`.** It is a JSON number holding what `Number.parseInt` returns, so
   above 2^53 it is a rounded double. Only JavaScript consumers read it. A Go harness must not
   decode that column into an integer type.
-- **Empty roles.** `"roles": []` means no roles: Go's `Roles` returns `nil` and Node's `rolesOf`
-  returns an empty result. Compare by length.
+- **Empty roles.** `"roles": []` means no roles, in a tenant or a group. Go's `Roles` may return
+  `nil` or an empty slice and Node's `rolesOf` returns an empty array, so compare by length (Go
+  `slices.Equal` treats `nil` and empty alike).
 
 ## Outcome to HTTP
 
@@ -58,11 +63,48 @@ fail it.
 | `missing_token` | 401 | `Bearer` | `no-store` |
 | `invalid_token` | 401 | `Bearer error="invalid_token"` | `no-store` |
 | `jwks_unavailable` | 503 | none | `no-store` |
+| cookie refused by CSRF check (empty body) | 403 | none | `no-store` |
 | insufficient authentication | 401 | a row of `challenges.json` | `no-store` |
 
 Authentication failures never carry the step-up error. The browser SDK acts only on the step-up
 challenge: a plain 401 and a 503 reach the caller's code unchanged. The three stay distinct
 because no dialog can fix an expired token, and an outage is not a bad token.
+
+## `csrf_cases.json`
+
+This is a byte-for-byte copy of the server file at
+`src/web/middleware/csrf/testdata/csrf_cases.json`. It carries `version: 1`, not
+`corpus_version`. The SDKs run each policy with `navigation: false` (currently
+`hosted`), using the row's method and headers, a valid access cookie, and
+`allowed[policy]` for the expected decision. Repeated-header rules are SDK-only
+and have separate tests. A server test checks the two files for drift.
+
+## `origins.json`
+
+Each `cases` row has `id`, `input` and `canonical`. A null `canonical`
+means the SDKs refuse the input at construction. For a string, test the input
+as a configured origin and as a request origin against the canonical string.
+The server uses `canonical` unless the row has a `server` key. A string there
+is the server's expected result; an explicit null means the server refuses it.
+
+## `cookies.json`
+
+Each `cases` row has `id`, `cookie` (an array of raw header lines),
+`access` (one value for each of `single_host`, `sub_zone`, and
+`parent_domain`), and `refresh`. Use app ID `app-1`. A null access value
+means no credential. An empty refresh value means the signature uses an empty
+token field. `token-a` and `token-b` are distinct placeholders, not
+credentials. Substitute signed access tokens with distinct subjects when
+checking middleware. The server's credential picker and the refresh signature
+tests use the literal placeholders. Construct the 3,001-part boundary test
+in test code.
+
+## `refresh.json`
+
+`passflow_url` rows have `id`, `input`, and `url`: the exact upstream
+address, or null for a configuration error. `client_ip` rows have `id`,
+`input`, and `sent`: true means `X-Forwarded-For` carries the input exactly,
+and false means the header is absent.
 
 ## `challenges.json`
 
@@ -201,8 +243,14 @@ Further fields:
 - `expect.fetches` is `{gate_open, gate_closed}`, counted after one successful warm-up fetch.
   `gate_closed` verifies at `now`, and `gate_open` verifies at `now` + 30 s, the default minimum
   refresh interval.
-- `expect.tenants` maps a tenant ID to its expected `roles`.
-- `expect.tenants_absent` lists tenant IDs that must not be in the claims.
+- `expect.tenants` maps a tenant ID to `{roles, name, groups}`. `roles` is compared with Go
+  `Claims.Roles` and Node `rolesOf`. `name`, when present, is compared with Go
+  `TenantMembership.Name` and Node `tenantName`. `groups`, when present, is compared in order, each
+  entry's `id`, `name` and `roles`.
+- `expect.tenants_absent` lists tenant IDs that must not be in the claims. Each harness checks it by
+  own key, so the empty string is a valid entry.
+- `expect.scopes`, when present (`[]` included), is the exact Go `Claims.Scopes` and Node
+  `claims.scopes`, in order.
 
 Reasons: `expired`, `not_yet_valid`, `exp_missing`, `issuer`, `audience`, `type`, `signature`,
 `alg`, `kid_missing`, `key_unknown`, `crit`, `malformed`.
@@ -227,24 +275,54 @@ builds nothing for them. Part 1 of `malformed-header-bom` decodes to the bytes `
 `{"alg":"RS256","kid":"k1<FF>"}`. A library that reads either one goes on to look up an unknown `kid`,
 so the row's `expect.fetches` of 0 catches it even where the reason is not compared.
 
-Roles come from `groups[root_group_id]` only. `tenant_roles` is decoded but not consulted, and a
-membership with no matching root group has no roles. An empty `root_group_id` has no roles either, even
-with a group keyed by the empty string. The server's `CalcTenantRoles` reads that shape differently,
-and it never writes an empty root group, so this rule binds the two libraries only.
-
-A membership is read by exact key, so `ROOT_GROUP_ID` is not `root_group_id`. A member that is absent
-or `null` is unset, and a `null` entry in `groups` or `group_names` is left out. Any other wrong type
-makes the membership undecodable, including a non-string in `tenant_roles` or in any array in `groups`,
-root group or not, and `null` counts as a non-string there. An undecodable membership drops that tenant
-only: the token stays valid, and `expect.tenants_absent` lists the tenant IDs that must not be in the
-claims at all (Go `Claims.Tenants`, Node `claims.tenants`), which a role check alone cannot tell from
-a tenant with no roles.
-
 `iat` is never compared with the clock, so an absent one and a far-future one are accepted. A
 present `iat` that is not a JSON number (a string, `null`, an array) is `malformed`.
 
 `aud` is a string or an array of strings. An array with a non-string member is `audience`, even
 when another member matches a configured audience.
+
+#### Scopes and tenants
+
+The scopes come from the `scope` claim only. A string is split on single spaces, empty parts are
+left out and the order is kept, so `" read  write"` is `read`, `write`. A token without `scope`, or
+with a `scope` that is not a string, has no scopes. A `scopes` array is never read, beside `scope`
+or alone.
+
+Tenant membership comes from the `tenants` claim only, a list of
+`{id, name, roles, groups: [{id, name, roles}]}`. `roles` are the subject's roles in the tenant's
+root group: Go `Claims.Roles` and Node `rolesOf` return them. `groups` are the subject's other
+groups in the tenant. The root group is not among them, and a group's roles are not roles in the
+tenant. The decoded claims hold the list by tenant ID: Go decodes an entry into `TenantMembership`
+and a group into `Group`, Node into `TenantMembership` and `TenantGroup`. The server writes the
+entry from `claims.Tenant` and `claims.TenantGroup`. `passflow_tm` is never read.
+
+The rules, identical in both languages:
+
+1. **Not an array.** A `tenants` claim that is absent, `null`, an object (the old map shape), a
+   string or a number means no tenants.
+2. **No id.** An entry that is not an object (`null`, a string, an array, a number), or whose `id`
+   is absent, `null`, `""` or not a string, is dropped.
+3. **Duplicate id.** An `id` that two or more entries name drops every one of those entries,
+   whether or not they decode. The rule counts ids, not decodable entries.
+4. **Exact keys, `null` as unset.** An entry is read by exact key, so `ROLES`, `ID` and `Groups`
+   are not members. A member that is absent or `null` is unset: `name` reads as `""`, `roles` as no
+   roles and `groups` as no groups. A `null` entry in `groups` is left out. A group's `id`, `name`
+   and `roles` follow the same rule, so a group whose `id` is absent or `null` is kept with `id`
+   `""`. This is deliberate: the "no id" rule is for tenants. A caller that matches groups by ID
+   must not treat `""` as a group.
+5. **A wrong type drops the tenant only.** A `name` that is not a string, `roles` that is not an
+   array or holds a non-string (`null` included), `groups` that is not an array, a group that is
+   not an object, a group `id` or `name` that is present and not a string, and group `roles` broken
+   in the way `roles` can be, each make the entry undecodable. That tenant is dropped and the token
+   stays valid.
+
+The server writes `roles` and `groups` as arrays, never `null`, gives every group its ID, leaves
+the root group out of `groups` and never writes a duplicate ID, so the rules for those inputs bind
+the two libraries only.
+
+`expect.tenants_absent` lists the tenant IDs that must not be in the claims at all (Go
+`Claims.Tenants`, Node `claims.tenants`), which a role check alone cannot tell from a tenant with
+no roles.
 
 ### `authorization_header`
 
@@ -283,7 +361,10 @@ accepted) and optionally `node_only`. `zero_semantics` and `units` in the file s
 per-language zero rule and the units once.
 
 Option keys map to Go's `Config` and `JWKSOptions` fields and to Node's camelCase options. `audiences`
-is Node's `audience`.
+is Node's `audience`. The presence of any of `cookie_app_id`, `cookie_origins`
+or `cookie_layout` creates the nested cookie option. The `error` field uses those
+same corpus keys. An explicit empty layout is a Node-only rejection: Go's empty
+string selects the default.
 
 A key absent from `config` is unset, and an empty array stays an empty array, so a harness must
 not collapse `[]` into unset.

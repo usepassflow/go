@@ -18,6 +18,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -124,6 +125,12 @@ func signToken(t testing.TB, key *testKey, claims map[string]any, header map[str
 	return raw
 }
 
+type groupExpect struct {
+	ID    string   `json:"id"`
+	Name  string   `json:"name"`
+	Roles []string `json:"roles"`
+}
+
 type tokenCase struct {
 	ID       string         `json:"id"`
 	Key      string         `json:"key"`
@@ -146,9 +153,12 @@ type tokenCase struct {
 			Closed int64 `json:"gate_closed"`
 		} `json:"fetches"`
 		Tenants map[string]struct {
-			Roles []string `json:"roles"`
+			Roles  []string       `json:"roles"`
+			Name   *string        `json:"name"`
+			Groups *[]groupExpect `json:"groups"`
 		} `json:"tenants"`
-		TenantsAbsent []string `json:"tenants_absent"`
+		TenantsAbsent []string  `json:"tenants_absent"`
+		Scopes        *[]string `json:"scopes"`
 	} `json:"expect"`
 }
 
@@ -403,22 +413,31 @@ func configRowToGo(t testing.TB, row map[string]any) auth.Config {
 		t.Fatal(err)
 	}
 	var data struct {
-		Issuer    string   `json:"issuer"`
-		Audiences []string `json:"audiences"`
-		URL       string   `json:"jwks_url"`
-		Insecure  bool     `json:"allow_insecure_jwks_url"`
-		Leeway    float64  `json:"leeway"`
-		Types     []string `json:"token_types"`
-		Age       float64  `json:"max_age"`
-		Interval  float64  `json:"min_refresh_interval"`
-		Stale     float64  `json:"max_stale"`
-		Bytes     int64    `json:"max_bytes"`
+		Issuer        string   `json:"issuer"`
+		Audiences     []string `json:"audiences"`
+		URL           string   `json:"jwks_url"`
+		Insecure      bool     `json:"allow_insecure_jwks_url"`
+		Leeway        float64  `json:"leeway"`
+		Types         []string `json:"token_types"`
+		Age           float64  `json:"max_age"`
+		Interval      float64  `json:"min_refresh_interval"`
+		Stale         float64  `json:"max_stale"`
+		Bytes         int64    `json:"max_bytes"`
+		CookieAppID   string   `json:"cookie_app_id"`
+		CookieOrigins []string `json:"cookie_origins"`
+		CookieLayout  string   `json:"cookie_layout"`
 	}
 	if err := json.Unmarshal(body, &data); err != nil {
 		t.Fatal(err)
 	}
 	cfg.Issuer, cfg.Audiences, cfg.JWKSURL = data.Issuer, data.Audiences, data.URL
 	cfg.AllowInsecureJWKSURL, cfg.TokenTypes = data.Insecure, data.Types
+	for _, option := range []string{"cookie_app_id", "cookie_origins", "cookie_layout"} {
+		if _, present := row[option]; present {
+			cfg.Cookie = &auth.CookieConfig{AppID: data.CookieAppID, Origins: data.CookieOrigins, Layout: data.CookieLayout}
+			break
+		}
+	}
 	cfg.Leeway = time.Duration(data.Leeway * float64(time.Second))
 	cfg.JWKS = auth.JWKSOptions{MaxAge: time.Duration(data.Age * float64(time.Second)),
 		MinRefreshInterval: time.Duration(data.Interval * float64(time.Second)),
@@ -431,7 +450,7 @@ func tokenRows(t testing.TB) []tokenCase {
 	var data struct {
 		Cases []tokenCase `json:"cases"`
 	}
-	loadCorpus(t, "token-validation.json", 2, &data)
+	loadCorpus(t, "token-validation.json", 3, &data) // R7
 	return data.Cases
 }
 func runTokenRows(t *testing.T, include func(tokenCase) bool) {
@@ -476,22 +495,48 @@ func runTokenRows(t *testing.T, include func(tokenCase) bool) {
 			if claims != nil {
 				equal(t, claims.Subject, row.Claims["sub"])
 				equal(t, claims.VerifiedBy(v), true)
+				// R1, R2, R4–R7: check the public claims against the corpus.
+				if row.Expect.Tenants != nil || row.Expect.TenantsAbsent != nil {
+					equal(t, len(claims.Tenants), len(row.Expect.Tenants))
+				}
 				for tenantID, expected := range row.Expect.Tenants {
-					if _, exists := claims.Tenants[tenantID]; !exists {
-						t.Errorf("expected tenant %s absent", tenantID)
+					got, exists := claims.Tenants[tenantID]
+					if !exists {
+						t.Errorf("expected tenant %q absent", tenantID)
+						continue
 					}
-					got := claims.Roles(tenantID)
-					equal(t, len(got), len(expected.Roles))
-					for i := range expected.Roles {
-						if i < len(got) {
-							equal(t, got[i], expected.Roles[i])
+					equal(t, got.ID, tenantID)
+					if !slices.Equal(got.Roles, expected.Roles) {
+						t.Errorf("tenant %q entry roles = %v, want %v", tenantID, got.Roles, expected.Roles)
+					}
+					if roles := claims.Roles(tenantID); !slices.Equal(roles, expected.Roles) {
+						t.Errorf("tenant %q roles = %v, want %v", tenantID, roles, expected.Roles)
+					}
+					if expected.Name != nil {
+						equal(t, got.Name, *expected.Name)
+					}
+					if expected.Groups != nil {
+						want := *expected.Groups
+						if len(got.Groups) != len(want) {
+							t.Errorf("tenant %q groups = %v, want %v", tenantID, got.Groups, want)
+							continue
+						}
+						for i, group := range got.Groups {
+							equal(t, group.ID, want[i].ID)
+							equal(t, group.Name, want[i].Name)
+							if !slices.Equal(group.Roles, want[i].Roles) {
+								t.Errorf("tenant %q group %d roles = %v, want %v", tenantID, i, group.Roles, want[i].Roles)
+							}
 						}
 					}
 				}
 				for _, id := range row.Expect.TenantsAbsent {
 					if _, exists := claims.Tenants[id]; exists {
-						t.Errorf("undecodable tenant %s retained", id)
+						t.Errorf("unexpected tenant %q retained", id)
 					}
+				}
+				if row.Expect.Scopes != nil && !slices.Equal(claims.Scopes, *row.Expect.Scopes) {
+					t.Errorf("scopes = %v, want %v", claims.Scopes, *row.Expect.Scopes)
 				}
 			}
 			// Invalid raw headers may contain LF and cannot be passed through HTTP.

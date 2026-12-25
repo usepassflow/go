@@ -10,36 +10,30 @@ import (
 
 func claimsWithRoles() *auth.Claims {
 	return &auth.Claims{Tenants: map[string]auth.TenantMembership{
-		"t1": {TenantID: "t1", TenantRoles: []string{"owner"}, RootGroupID: "root",
-			Groups: map[string][]string{"root": {"admin"}, "other": {"viewer"}}},
+		"t1": {ID: "t1", Name: "Tenant One", Roles: []string{"admin"},
+			Groups: []auth.Group{{ID: "other", Roles: []string{"viewer"}}}},
 	}}
 }
 
-func TestClaims_RolesFromRootGroup(t *testing.T) {
+// R2, R3: the roles of other groups do not count as tenant roles.
+func TestClaims_RolesAreTheTenantRoles(t *testing.T) {
 	c := claimsWithRoles()
 	equal(t, c.Roles("t1"), []string{"admin"})
 	equal(t, c.HasRole("t1", "admin"), true)
 	equal(t, c.HasRole("t1", "viewer"), false)
 }
 
-func TestClaims_RolesIgnoreTenantRoles(t *testing.T) {
+// R3: a missing or roleless tenant grants no roles.
+func TestClaims_RolesOfAMissingTenantAreNil(t *testing.T) {
 	c := claimsWithRoles()
-	equal(t, c.HasRole("t1", "owner"), false)
-	c.Tenants["t2"] = auth.TenantMembership{TenantRoles: []string{"owner"}}
-	equal(t, c.Roles("t2"), []string(nil))
+	c.Tenants["t2"] = auth.TenantMembership{ID: "t2"}
+	equal(t, c.Roles("missing"), []string(nil))
+	equal(t, len(c.Roles("t2")), 0)
+	equal(t, c.HasRole("missing", "admin"), false)
+	equal(t, c.HasRole("t2", "admin"), false)
 }
 
-func TestClaims_RolesMissingRootGroupIsNil(t *testing.T) {
-	c := claimsWithRoles()
-	c.Tenants["missing-root"] = auth.TenantMembership{RootGroupID: "absent", Groups: map[string][]string{"other": {"admin"}}}
-	c.Tenants["empty-root"] = auth.TenantMembership{Groups: map[string][]string{"": {"admin"}}}
-	c.Tenants["nil-map"] = auth.TenantMembership{RootGroupID: "root"}
-	for _, id := range []string{"missing", "missing-root", "empty-root", "nil-map"} {
-		equal(t, c.Roles(id), []string(nil))
-		equal(t, c.HasRole(id, "admin"), false)
-	}
-}
-
+// R3: changing the result does not change the claims.
 func TestClaims_RolesReturnsACopy(t *testing.T) {
 	c := claimsWithRoles()
 	first := c.Roles("t1")
@@ -53,59 +47,112 @@ func TestClaims_RolesReturnsACopy(t *testing.T) {
 	equal(t, c.Roles("missing"), []string(nil))
 }
 
+// R1, R5: invalid entry data does not invalidate the token.
 func TestClaims_UndecodableMembershipDropsTenantOnly(t *testing.T) {
 	runTokenRows(t, func(row tokenCase) bool { return len(row.Expect.TenantsAbsent) > 0 })
 	keys := testKeys(t)
-	for _, bad := range []any{"not-an-object", float64(1), []any{"admin"}} {
-		h := newJWKSHarness(t, keys["rsa"])
-		v := h.verifier(t, nil)
-		payload := happyClaims()
-		payload["passflow_tm"] = map[string]any{"bad": bad, "good": map[string]any{"root_group_id": "g", "groups": map[string]any{"g": []string{"viewer"}}}}
-		c, err := v.Verify(context.Background(), signToken(t, keys["rsa"], payload, nil))
-		requireOutcome(t, c, err, "ok", "")
-		if _, exists := c.Tenants["bad"]; exists {
-			t.Error("bad membership retained")
-		}
-		equal(t, c.Roles("good"), []string{"viewer"})
+	for _, tc := range []struct {
+		member string
+		value  any
+	}{{"roles", "admin"}, {"groups", "x"}, {"name", 1}} {
+		t.Run(tc.member, func(t *testing.T) {
+			h := newJWKSHarness(t, keys["rsa"])
+			v := h.verifier(t, nil)
+			payload := happyClaims()
+			payload["tenants"] = []any{
+				map[string]any{"id": "bad", tc.member: tc.value},
+				map[string]any{"id": "good", "roles": []string{"viewer"}},
+			}
+			c, err := v.Verify(context.Background(), signToken(t, keys["rsa"], payload, nil))
+			requireOutcome(t, c, err, "ok", "")
+			if _, exists := c.Tenants["bad"]; exists {
+				t.Error("bad membership retained")
+			}
+			equal(t, c.Roles("good"), []string{"viewer"})
+		})
 	}
 }
 
 func TestClaims_MembershipKeysAreExact(t *testing.T) {
-	runTokenRows(t, func(row tokenCase) bool { return row.ID == "passflow-tm-keys-match-exactly" })
+	runTokenRows(t, func(row tokenCase) bool { return row.ID == "tenants-keys-match-exactly" })
+
+	// R5: groups are ordered, and an absent group ID does not drop the tenant.
+	key := generateTestKey(t, "EC", "groups", 256)
+	v := newJWKSHarness(t, key).verifier(t, nil)
+	payload := happyClaims()
+	payload["tenants"] = []any{map[string]any{
+		"id": "t1",
+		"groups": []any{
+			map[string]any{"id": "z", "name": "First", "roles": []string{"viewer"}},
+			map[string]any{"ID": "ignored", "Name": "ignored", "ROLES": []string{"admin"}},
+			map[string]any{"id": "a", "name": "Last", "roles": []string{"editor"}},
+		},
+	}}
+	claims, err := v.Verify(context.Background(), signToken(t, key, payload, nil))
+	requireOutcome(t, claims, err, "ok", "")
+	groups := claims.Tenants["t1"].Groups
+	if len(groups) != 3 {
+		t.Fatalf("got %d groups, want 3", len(groups))
+	}
+	equal(t, groups[0], auth.Group{ID: "z", Name: "First", Roles: []string{"viewer"}})
+	equal(t, groups[1].ID, "")
+	equal(t, groups[1].Name, "")
+	equal(t, len(groups[1].Roles), 0)
+	equal(t, groups[2], auth.Group{ID: "a", Name: "Last", Roles: []string{"editor"}})
 }
 
 func TestClaims_NonStringRoleDropsTenantOnly(t *testing.T) {
 	key := generateTestKey(t, "RSA", "k1", 2048)
-	for _, where := range []string{"root", "other", "tenant_roles"} {
-		for _, invalid := range []any{float64(1), nil} {
-			h := newJWKSHarness(t, key)
-			v := h.verifier(t, nil)
-			groups := map[string]any{"g": []any{"admin"}}
-			bad := map[string]any{"root_group_id": "g", "groups": groups}
-			if where == "root" {
-				groups["g"] = []any{"admin", invalid}
-			}
-			if where == "other" {
-				groups["x"] = []any{invalid}
-			}
-			if where == "tenant_roles" {
-				bad["tenant_roles"] = []any{invalid}
-			}
-			payload := happyClaims()
-			payload["passflow_tm"] = map[string]any{"bad": bad, "good": map[string]any{
-				"root_group_id": "g", "groups": map[string]any{"g": []any{"viewer"}},
-			}}
-			claims, err := v.Verify(context.Background(), signToken(t, key, payload, nil))
-			requireOutcome(t, claims, err, "ok", "")
-			if _, exists := claims.Tenants["bad"]; exists {
-				t.Errorf("invalid %s role retained a tenant", where)
-			}
-			equal(t, claims.Roles("good"), []string{"viewer"})
+	for _, where := range []string{"roles", "group roles"} {
+		for _, invalid := range []struct {
+			name  string
+			value any
+		}{{"number", 1}, {"null", nil}} {
+			t.Run(where+"/"+invalid.name, func(t *testing.T) {
+				h := newJWKSHarness(t, key)
+				v := h.verifier(t, nil)
+				roles := []any{"admin"}
+				groupRoles := []any{"viewer"}
+				if where == "roles" {
+					roles = append(roles, invalid.value)
+				} else {
+					groupRoles = append(groupRoles, invalid.value)
+				}
+				payload := happyClaims()
+				payload["tenants"] = []any{
+					map[string]any{"id": "bad", "roles": roles, "groups": []any{map[string]any{"id": "g", "roles": groupRoles}}},
+					map[string]any{"id": "good", "roles": []string{"viewer"}},
+				}
+				claims, err := v.Verify(context.Background(), signToken(t, key, payload, nil))
+				requireOutcome(t, claims, err, "ok", "")
+				if _, exists := claims.Tenants["bad"]; exists {
+					t.Error("invalid role retained a tenant")
+				}
+				equal(t, claims.Roles("good"), []string{"viewer"})
+			})
 		}
 	}
 	runTokenRows(t, func(row tokenCase) bool {
-		return strings.HasPrefix(row.ID, "passflow-tm-") && (strings.Contains(row.ID, "null-in-") || strings.Contains(row.ID, "number-in-"))
+		return strings.HasPrefix(row.ID, "tenants-") && (strings.Contains(row.ID, "null-in-") || strings.Contains(row.ID, "number-in-"))
 	})
+}
+
+// R4: only the scope string grants scopes.
+func TestClaims_ScopesComeFromTheScopeString(t *testing.T) {
+	runTokenRows(t, func(row tokenCase) bool { return strings.HasPrefix(row.ID, "scope-") })
+
+	key := generateTestKey(t, "EC", "scopes", 256)
+	v := newJWKSHarness(t, key).verifier(t, nil)
+	payload := happyClaims()
+	payload["scope"] = " write  read\tother write "
+	claims, err := v.Verify(context.Background(), signToken(t, key, payload, nil))
+	requireOutcome(t, claims, err, "ok", "")
+	equal(t, claims.Scopes, []string{"write", "read\tother", "write"})
+}
+
+// R6: a malformed entry still counts toward the duplicate ID.
+func TestClaims_DuplicateTenantIDDropsTheTenant(t *testing.T) {
+	runTokenRows(t, func(row tokenCase) bool { return row.ID == "tenants-duplicate-id-drops-the-tenant" })
 }
 
 func TestClaims_VerifiedByIsObjectIdentity(t *testing.T) {

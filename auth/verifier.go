@@ -46,6 +46,9 @@ type Config struct {
 	Now func() time.Time
 	// JWKS tunes the key set cache.
 	JWKS JWKSOptions
+	// Cookie also accepts the access token from the cookies of one app that delivers its tokens by
+	// cookie. Nil, the default, accepts Bearer tokens only.
+	Cookie *CookieConfig
 }
 
 // Verifier verifies tokens against one trust policy. It is safe for concurrent use.
@@ -55,6 +58,8 @@ type Verifier struct {
 	now        func() time.Time
 	parser     *jwt.Parser
 	keys       *keySet
+	// cookie is nil when only Bearer tokens count.
+	cookie *cookieAuth
 	// resource adds its parameters to the challenges of a protected resource. It is nil otherwise.
 	resource *resourceChallenge
 
@@ -65,13 +70,21 @@ type Verifier struct {
 
 // NewVerifier validates a configuration and makes no network call. A rejection names the option in
 // its corpus spelling (issuer, audiences, jwks_url, leeway, token_types, min_refresh_interval,
-// max_age, max_stale, max_bytes), and states the rule without repeating the configured value.
+// max_age, max_stale, max_bytes, cookie_app_id, cookie_origins, cookie_layout), and states the rule
+// without repeating the configured value.
 func NewVerifier(cfg Config) (*Verifier, error) {
 	if cfg.Issuer == "" {
 		return nil, configError("issuer", "Issuer is required")
 	}
 	if len(cfg.Audiences) == 0 || slices.Contains(cfg.Audiences, "") {
 		return nil, configError("audiences", "Audiences needs at least one value and no empty value")
+	}
+	var cookie *cookieAuth
+	if cfg.Cookie != nil {
+		var err error
+		if cookie, err = newCookieAuth(*cfg.Cookie, cfg.Audiences); err != nil {
+			return nil, err
+		}
 	}
 
 	jwksURL := cfg.JWKSURL
@@ -125,6 +138,7 @@ func NewVerifier(cfg Config) (*Verifier, error) {
 			now:    now,
 			opts:   opts,
 		},
+		cookie: cookie,
 	}, nil
 }
 

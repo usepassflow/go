@@ -20,7 +20,7 @@ import (
 	"github.com/usepassflow/go/auth/authgin"
 )
 
-func ginTestVerifier(t *testing.T) (*auth.Verifier, func(string, int64) string) {
+func ginTestVerifier(t *testing.T, cookie *auth.CookieConfig) (*auth.Verifier, func(string, int64) string) {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -33,7 +33,7 @@ func ginTestVerifier(t *testing.T) (*auth.Verifier, func(string, int64) string) 
 	}))
 	t.Cleanup(server.Close)
 	v, err := auth.NewVerifier(auth.Config{Issuer: "https://auth.example.com", Audiences: []string{"app-1"},
-		JWKSURL: server.URL, Now: func() time.Time { return time.Unix(1700000000, 0) }})
+		Cookie: cookie, JWKSURL: server.URL, Now: func() time.Time { return time.Unix(1700000000, 0) }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func ginTestVerifier(t *testing.T) (*auth.Verifier, func(string, int64) string) 
 
 // Real Gin request context, not a bridge-helper test.
 func TestAuthgin_ContextPropagation(t *testing.T) {
-	v, sign := ginTestVerifier(t)
+	v, sign := ginTestVerifier(t, nil)
 	engine := gin.New()
 	group := engine.Group("/", authgin.Authenticate(v))
 	group.GET("/invoices", authgin.Require(auth.AAL2), func(c *gin.Context) {
@@ -77,7 +77,7 @@ func TestAuthgin_ContextPropagation(t *testing.T) {
 }
 
 func TestAuthgin_SingleWriteAndAbort(t *testing.T) {
-	v, sign := ginTestVerifier(t)
+	v, sign := ginTestVerifier(t, nil)
 	engine := gin.New()
 	group := engine.Group("/", authgin.Authenticate(v))
 	group.GET("/invoices", authgin.Require(auth.AAL2), func(c *gin.Context) { c.String(200, "PROTECTED-HANDLER") })
@@ -121,7 +121,7 @@ func TestAuthgin_FreshnessConstructors(t *testing.T) {
 	if data.Version != 2 {
 		t.Fatal("freshness corpus version changed")
 	}
-	v, sign := ginTestVerifier(t)
+	v, sign := ginTestVerifier(t, nil)
 	for _, row := range data.Inputs {
 		if row.NodeOnly {
 			continue

@@ -54,16 +54,16 @@ func TestProtectedResourceConformance(t *testing.T) {
 		{"missing", "", nil, resource, 401, `Bearer scope="read", ` + tail},
 		{"wrong audience", "at+jwt", "read write", "https://other.example", 401, `Bearer error="invalid_token", scope="read", ` + tail},
 		{"wrong typ", "opaque", "read write", resource, 401, `Bearer error="invalid_token", scope="read", ` + tail},
-		{"scope string wins", "JWT", "read", resource, 403, `Bearer error="insufficient_scope", scope="read write", ` + tail},
+		{"scope string beside the array", "JWT", "read", resource, 403, `Bearer error="insufficient_scope", scope="read write", ` + tail},
 		{"wrong scope type", "JWT", []string{"read", "write"}, resource, 403, `Bearer error="insufficient_scope", scope="read write", ` + tail},
-		{"at jwt", "at+jwt", "read write", resource, 204, ""}, {"legacy array", "application/at+jwt", nil, resource, 204, ""},
+		{"at jwt", "at+jwt", "read write", resource, 204, ""}, {"scopes array only", "application/at+jwt", nil, resource, 403, `Bearer error="insufficient_scope", scope="read write", ` + tail},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest("GET", "/notes", nil)
 			if tc.name != "missing" {
 				c := happyClaims()
 				c["aud"] = []string{tc.aud, issuer + "/oidc/userinfo"}
-				c["scopes"] = []string{"read", "write"}
+				c["scopes"] = []string{"read", "write"} // R4: the legacy array cannot grant scopes.
 				if tc.scope == nil {
 					delete(c, "scope")
 				} else {

@@ -1,0 +1,389 @@
+{
+  "version": 1,
+  "header": "X-Passflow-CSRF",
+  "policies": {
+    "hosted": {
+      "origins": [
+        "https://auth.example.com"
+      ],
+      "navigation": false
+    },
+    "navigation": {
+      "origins": [
+        "https://auth.example.com"
+      ],
+      "navigation": true
+    },
+    "none": {
+      "origins": [],
+      "navigation": true
+    }
+  },
+  "cases": [
+    {
+      "name": "page read without origin",
+      "method": "GET",
+      "headers": {
+        "Sec-Fetch-Site": "same-origin",
+        "Sec-Fetch-Mode": "cors"
+      },
+      "allowed": {
+        "hosted": true,
+        "navigation": true,
+        "none": false
+      }
+    },
+    {
+      "name": "page write",
+      "method": "POST",
+      "headers": {
+        "Origin": "https://auth.example.com",
+        "Sec-Fetch-Site": "same-origin",
+        "Sec-Fetch-Mode": "cors"
+      },
+      "allowed": {
+        "hosted": true,
+        "navigation": true,
+        "none": false
+      }
+    },
+    {
+      "name": "listed origin and custom header",
+      "method": "POST",
+      "headers": {
+        "Origin": "https://auth.example.com",
+        "X-Passflow-CSRF": "1"
+      },
+      "allowed": {
+        "hosted": true,
+        "navigation": true,
+        "none": false
+      }
+    },
+    {
+      "name": "listed origin alone",
+      "method": "POST",
+      "headers": {
+        "Origin": "https://auth.example.com"
+      },
+      "allowed": {
+        "hosted": false,
+        "navigation": false,
+        "none": false
+      }
+    },
+    {
+      "name": "page read with origin",
+      "method": "GET",
+      "headers": {
+        "Origin": "https://auth.example.com",
+        "Sec-Fetch-Site": "same-origin",
+        "Sec-Fetch-Mode": "cors"
+      },
+      "allowed": {
+        "hosted": true,
+        "navigation": true,
+        "none": false
+      }
+    },
+    {
+      "name": "canonical origin",
+      "method": "PUT",
+      "headers": {
+        "Origin": "https://AUTH.example.com:443",
+        "Sec-Fetch-Site": "same-origin",
+        "Sec-Fetch-Mode": "cors"
+      },
+      "allowed": {
+        "hosted": true,
+        "navigation": true,
+        "none": false
+      }
+    },
+    {
+      "name": "foreign origin",
+      "method": "POST",
+      "headers": {
+        "Origin": "https://outside.example.com",
+        "Sec-Fetch-Site": "cross-site",
+        "Sec-Fetch-Mode": "cors"
+      },
+      "allowed": {
+        "hosted": false,
+        "navigation": false,
+        "none": false
+      }
+    },
+    {
+      "name": "custom header does not authorize foreign origin",
+      "method": "POST",
+      "headers": {
+        "Origin": "https://outside.example.com",
+        "Sec-Fetch-Site": "cross-site",
+        "Sec-Fetch-Mode": "cors",
+        "X-Passflow-CSRF": "1"
+      },
+      "allowed": {
+        "hosted": false,
+        "navigation": false,
+        "none": false
+      }
+    },
+    {
+      "name": "origin hostname prefix is not a match",
+      "method": "POST",
+      "headers": {
+        "Origin": "https://auth.example.com.outside.example.com",
+        "Sec-Fetch-Site": "cross-site",
+        "Sec-Fetch-Mode": "cors"
+      },
+      "allowed": {
+        "hosted": false,
+        "navigation": false,
+        "none": false
+      }
+    },
+    {
+      "name": "sibling write",
+      "method": "POST",
+      "headers": {
+        "Origin": "https://app.example.com",
+        "Sec-Fetch-Site": "same-site",
+        "Sec-Fetch-Mode": "cors"
+      },
+      "allowed": {
+        "hosted": false,
+        "navigation": false,
+        "none": false
+      }
+    },
+    {
+      "name": "sibling read",
+      "method": "GET",
+      "headers": {
+        "Sec-Fetch-Site": "same-site",
+        "Sec-Fetch-Mode": "cors"
+      },
+      "allowed": {
+        "hosted": false,
+        "navigation": false,
+        "none": false
+      }
+    },
+    {
+      "name": "cross-site read",
+      "method": "GET",
+      "headers": {
+        "Sec-Fetch-Site": "cross-site",
+        "Sec-Fetch-Mode": "no-cors"
+      },
+      "allowed": {
+        "hosted": false,
+        "navigation": false,
+        "none": false
+      }
+    },
+    {
+      "name": "top-level bookmark",
+      "method": "GET",
+      "headers": {
+        "Sec-Fetch-Site": "none",
+        "Sec-Fetch-Mode": "navigate"
+      },
+      "allowed": {
+        "hosted": false,
+        "navigation": true,
+        "none": false
+      }
+    },
+    {
+      "name": "navigation writes refused",
+      "method": "POST",
+      "headers": {
+        "Sec-Fetch-Site": "none",
+        "Sec-Fetch-Mode": "navigate"
+      },
+      "allowed": {
+        "hosted": false,
+        "navigation": false,
+        "none": false
+      }
+    },
+    {
+      "name": "bookmark requires navigation mode",
+      "method": "GET",
+      "headers": {
+        "Sec-Fetch-Site": "none",
+        "Sec-Fetch-Mode": "cors"
+      },
+      "allowed": {
+        "hosted": false,
+        "navigation": false,
+        "none": false
+      }
+    },
+    {
+      "name": "custom header alone",
+      "method": "GET",
+      "headers": {
+        "X-Passflow-CSRF": "1"
+      },
+      "allowed": {
+        "hosted": true,
+        "navigation": true,
+        "none": false
+      }
+    },
+    {
+      "name": "no provenance",
+      "method": "GET",
+      "headers": {},
+      "allowed": {
+        "hosted": false,
+        "navigation": false,
+        "none": false
+      }
+    },
+    {
+      "name": "opaque origin",
+      "method": "POST",
+      "headers": {
+        "Origin": "null",
+        "Sec-Fetch-Site": "cross-site",
+        "Sec-Fetch-Mode": "cors",
+        "X-Passflow-CSRF": "1"
+      },
+      "allowed": {
+        "hosted": false,
+        "navigation": false,
+        "none": false
+      }
+    },
+    {
+      "name": "empty custom header",
+      "method": "POST",
+      "headers": {
+        "X-Passflow-CSRF": ""
+      },
+      "allowed": {
+        "hosted": false,
+        "navigation": false,
+        "none": false
+      }
+    },
+    {
+      "name": "listed origin and custom header take precedence over site",
+      "method": "POST",
+      "headers": {
+        "Origin": "https://auth.example.com",
+        "Sec-Fetch-Site": "cross-site",
+        "Sec-Fetch-Mode": "cors",
+        "X-Passflow-CSRF": "1"
+      },
+      "allowed": {
+        "hosted": true,
+        "navigation": true,
+        "none": false
+      }
+    },
+    {
+      "name": "same-origin delete",
+      "method": "DELETE",
+      "headers": {
+        "Sec-Fetch-Site": "same-origin",
+        "Sec-Fetch-Mode": "cors"
+      },
+      "allowed": {
+        "hosted": true,
+        "navigation": true,
+        "none": false
+      }
+    },
+    {
+      "name": "listed origin and sibling metadata",
+      "method": "POST",
+      "headers": {
+        "Origin": "https://auth.example.com",
+        "Sec-Fetch-Site": "same-site",
+        "Sec-Fetch-Mode": "cors"
+      },
+      "allowed": {
+        "hosted": false,
+        "navigation": false,
+        "none": false
+      }
+    },
+    {
+      "name": "mode alone is not site metadata",
+      "method": "POST",
+      "headers": {
+        "Sec-Fetch-Mode": "cors",
+        "X-Passflow-CSRF": "1"
+      },
+      "allowed": {
+        "hosted": true,
+        "navigation": true,
+        "none": false
+      }
+    },
+    {
+      "name": "no origin and cross-site metadata with custom header",
+      "method": "GET",
+      "headers": {
+        "Sec-Fetch-Site": "cross-site",
+        "Sec-Fetch-Mode": "cors",
+        "X-Passflow-CSRF": "1"
+      },
+      "allowed": {
+        "hosted": false,
+        "navigation": false,
+        "none": false
+      }
+    },
+    {
+      "name": "listed origin and custom header with a user-started request",
+      "method": "POST",
+      "headers": {
+        "Origin": "https://auth.example.com",
+        "Sec-Fetch-Site": "none",
+        "Sec-Fetch-Mode": "cors",
+        "X-Passflow-CSRF": "1"
+      },
+      "allowed": {
+        "hosted": false,
+        "navigation": false,
+        "none": false
+      }
+    },
+    {
+      "name": "listed host with another scheme",
+      "method": "POST",
+      "headers": {
+        "Origin": "http://auth.example.com",
+        "Sec-Fetch-Site": "cross-site",
+        "Sec-Fetch-Mode": "cors",
+        "X-Passflow-CSRF": "1"
+      },
+      "allowed": {
+        "hosted": false,
+        "navigation": false,
+        "none": false
+      }
+    },
+    {
+      "name": "listed host with another port",
+      "method": "POST",
+      "headers": {
+        "Origin": "https://auth.example.com:8443",
+        "Sec-Fetch-Site": "same-site",
+        "Sec-Fetch-Mode": "cors",
+        "X-Passflow-CSRF": "1"
+      },
+      "allowed": {
+        "hosted": false,
+        "navigation": false,
+        "none": false
+      }
+    }
+  ]
+}

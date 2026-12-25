@@ -142,7 +142,7 @@ func TestConformance_AuthorizationHeader(t *testing.T) {
 			} `json:"expect"`
 		} `json:"authorization_header"`
 	}
-	loadCorpus(t, "token-validation.json", 2, &data)
+	loadCorpus(t, "token-validation.json", 3, &data) // R7
 	key := generateTestKey(t, "RSA", "k1", 2048)
 	for _, row := range data.Rows {
 		t.Run(row.ID, func(t *testing.T) {

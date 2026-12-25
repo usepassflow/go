@@ -56,7 +56,6 @@ func TestResourceStepUpAndTokenClaims(t *testing.T) {
 		c := happyClaims()
 		c["acr"] = "1"
 		c["aud"] = aud
-		c["scopes"] = []string{"read"}
 		if scope == nil {
 			delete(c, "scope")
 		} else {
@@ -82,6 +81,7 @@ func TestResourceStepUpAndTokenClaims(t *testing.T) {
 			t.Errorf("step-up: %d %q; want 401 %q", w.Code, w.Header().Get("WWW-Authenticate"), want)
 		}
 	}
+	// R4: absent and non-string scope claims cannot authorize the route.
 	route := p.RequireScopes("read")(ok)
 	for _, tc := range []struct {
 		typ    string
@@ -89,7 +89,7 @@ func TestResourceStepUpAndTokenClaims(t *testing.T) {
 		scope  any
 		status int
 	}{
-		{"", []string{resource, userinfo}, nil, 204}, {"jWt", []string{userinfo, resource}, "read", 204}, {"At+Jwt", []string{resource}, "read", 204}, {"APPLICATION/AT+JWT", []string{resource}, "read", 204}, {"opaque", []string{resource}, "read", 401}, {"JWT", []string{userinfo}, "read", 401}, {"JWT", []string{"https://other.example", userinfo}, "read", 401}, {"JWT", []string{resource}, "", 403}, {"JWT", []string{resource}, []string{"read"}, 403},
+		{"", []string{resource, userinfo}, "read", 204}, {"jWt", []string{userinfo, resource}, "read", 204}, {"At+Jwt", []string{resource}, "read", 204}, {"APPLICATION/AT+JWT", []string{resource}, "read", 204}, {"opaque", []string{resource}, "read", 401}, {"JWT", []string{userinfo}, "read", 401}, {"JWT", []string{"https://other.example", userinfo}, "read", 401}, {"JWT", []string{resource}, nil, 403}, {"JWT", []string{resource}, "", 403}, {"JWT", []string{resource}, []string{"read"}, 403},
 	} {
 		if w := request(route, tc.aud, tc.typ, tc.scope); w.Code != tc.status {
 			t.Errorf("typ=%q aud=%v scope=%v: %d, want %d", tc.typ, tc.aud, tc.scope, w.Code, tc.status)

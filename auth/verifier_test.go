@@ -59,7 +59,7 @@ func checkConfigs(t *testing.T, selectRow func(string) bool) {
 			NodeOnly bool           `json:"node_only"`
 		} `json:"cases"`
 	}
-	loadCorpus(t, "config.json", 2, &data)
+	loadCorpus(t, "config.json", 3, &data)
 	for _, row := range data.Cases {
 		if row.NodeOnly || !selectRow(row.ID) {
 			continue

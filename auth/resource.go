@@ -58,11 +58,14 @@ type resourceMetadata struct {
 }
 
 // NewProtectedResource validates a configuration and makes no network call. The resource is the only
-// audience, so cfg.Audiences must be empty. A rejection names the option, as [NewVerifier] does, with
-// resource and scopes for the options of rc.
+// audience, so cfg.Audiences must be empty. It takes Bearer tokens only, so cfg.Cookie must be nil. A
+// rejection names the option, as [NewVerifier] does, with resource and scopes for the options of rc.
 func NewProtectedResource(cfg Config, rc ProtectedResourceConfig) (*ProtectedResource, error) {
 	if len(cfg.Audiences) != 0 {
 		return nil, configError("audiences", "Audiences must be empty: the audience is the resource")
+	}
+	if cfg.Cookie != nil {
+		return nil, configError("cookie", "Cookie must be nil: a protected resource takes Bearer tokens only")
 	}
 	origin, path, query, err := splitResource(rc.Resource)
 	if err != nil {

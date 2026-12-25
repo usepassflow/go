@@ -14,9 +14,9 @@ import { ROUTES, type Route, type RouteResult, callRoute, challengeVisibility, f
 import { clearLog, log, onUpgradeDiagnostic, readLog, subscribeLog } from './console-log';
 import { apiUrl, missingEnv, passflowAppId, passflowUrl } from './env';
 
-// `offline` and `id` are what the server needs to issue a refresh token and a
-// `sid`. A TOTP upgrade on /auth/refresh fails without them.
-const SCOPES = ['id', 'offline'];
+// The server's default scopes. `offline` asks for the refresh token that a TOTP
+// upgrade on /auth/refresh needs.
+const SCOPES = ['openid', 'offline', 'email', 'profile', 'tenant:all'];
 
 // Listed so the dialog leads with TOTP: the SDK ranks a passkey first by default.
 const UPGRADE = { factors: [totpFactor, recoveryCodesFactor], onUpgradeDiagnostic };

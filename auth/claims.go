@@ -16,9 +16,8 @@ const (
 	claimAuthTime = "auth_time"
 	claimClientID = "client_id"
 	claimScope    = "scope"
-	claimScopes   = "scopes"
 	claimSession  = "sid"
-	claimTenants  = "passflow_tm"
+	claimTenants  = "tenants"
 	claimType     = "type"
 )
 
@@ -26,16 +25,22 @@ const (
 // no longer an exact count of seconds, and converting it to int64 could overflow.
 const maxExactSeconds = float64(1 << 53)
 
-// TenantMembership is one entry of the passflow_tm claim, in its wire shape.
+// TenantMembership is one entry of the tenants claim: a tenant the subject belongs to.
 type TenantMembership struct {
-	TenantID   string `json:"tenant_id"`
-	TenantName string `json:"tenant_name"`
-	// TenantRoles is decoded for raw access and is not consulted by [Claims.Roles]. The server
-	// writes it as a copy derived from the root group's roles, which Roles reads directly.
-	TenantRoles []string            `json:"tenant_roles"`
-	RootGroupID string              `json:"root_group_id"`
-	Groups      map[string][]string `json:"groups"`      // group ID to role names
-	GroupNames  map[string]string   `json:"group_names"` // group ID to display name
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Roles are the subject's roles in the tenant's root group. [Claims.Roles] returns a copy.
+	Roles []string `json:"roles"`
+	// Groups are the subject's other groups in the tenant. The root group is not among them, and a
+	// group's roles are not roles in the tenant.
+	Groups []Group `json:"groups"`
+}
+
+// Group is a group of a tenant the subject is in, other than the root group.
+type Group struct {
+	ID    string   `json:"id"`
+	Name  string   `json:"name"`
+	Roles []string `json:"roles"`
 }
 
 // Claims is what a verified token says about its subject.
@@ -45,17 +50,19 @@ type Claims struct {
 	ClientID string
 	Audience []string
 	AMR      []string
-	// Scopes holds the space-separated scope claim, or the scopes array of a token without a scope
-	// claim. A scope claim that is not a string means no scopes.
+	// Scopes holds the space-separated scope claim. A token without a scope claim, or with one that
+	// is not a string, has no scopes.
 	Scopes              []string
 	ExpiresAt, IssuedAt time.Time
 	// AuthTime is the zero time when auth_time is absent or not a number.
 	AuthTime time.Time
 	// ACR is ACRNone when acr is absent or not a string.
 	ACR ACR
-	// Tenants holds passflow_tm by tenant ID. It is empty when the claim is absent, and a tenant
-	// whose membership does not decode, such as one with a non-string in a role array, is dropped
-	// without invalidating the token.
+	// Tenants holds the tenants claim by tenant ID. It is empty when the claim is absent or not an
+	// array. An entry without a non-empty string id, an entry that does not decode (such as one with
+	// a non-string in a role array), and every entry of an id that two entries name are dropped
+	// without invalidating the token. Passflow writes tenants into an access token only when the
+	// app's or resource's access-token claim list names tenants.
 	Tenants map[string]TenantMembership
 	// VerifiedAt is the verifier's clock at verification, at full precision. Freshness is measured
 	// from it in whole seconds.
@@ -70,19 +77,14 @@ type Claims struct {
 	self       *Claims
 }
 
-// Roles returns the subject's roles in a tenant, which are the roles of the tenant's root group.
-// A missing tenant or root group has no roles. Nor does an empty root group ID, unlike the server: no
-// role is granted from a group keyed by the empty string. The caller owns the result: writing to it
-// does not change the claims.
+// Roles returns the subject's roles in a tenant: the roles of its root group, as the tenants claim
+// carries them. A missing tenant has none. The caller owns the result: writing to it does not change
+// the claims.
 func (c *Claims) Roles(tenantID string) []string {
 	if c == nil {
 		return nil
 	}
-	membership, ok := c.Tenants[tenantID]
-	if !ok || membership.RootGroupID == "" {
-		return nil
-	}
-	return slices.Clone(membership.Groups[membership.RootGroupID])
+	return slices.Clone(c.Tenants[tenantID].Roles)
 }
 
 // HasRole reports whether the subject holds a role in a tenant, as resolved by [Claims.Roles].
@@ -133,7 +135,7 @@ func newClaims(raw jwt.MapClaims) *Claims {
 		SessionID: stringClaim(raw, claimSession),
 		ClientID:  stringClaim(raw, claimClientID),
 		AMR:       stringsClaim(raw[claimAMR]),
-		Scopes:    scopesClaim(raw),
+		Scopes:    scopesClaim(raw[claimScope]),
 		ExpiresAt: numericDate(raw["exp"]),
 		IssuedAt:  numericDate(raw["iat"]),
 		AuthTime:  numericDate(raw[claimAuthTime]),
@@ -155,12 +157,10 @@ func stringClaim(raw jwt.MapClaims, name string) string {
 	return s
 }
 
-func scopesClaim(raw jwt.MapClaims) []string {
-	scope, present := raw[claimScope]
-	if !present {
-		return stringsClaim(raw[claimScopes])
-	}
-	s, _ := scope.(string)
+// scopesClaim splits the scope claim on spaces. A token without one, or with one that is not a
+// string, has no scopes.
+func scopesClaim(v any) []string {
+	s, _ := v.(string)
 	return strings.FieldsFunc(s, func(r rune) bool { return r == ' ' })
 }
 
@@ -189,13 +189,24 @@ func numericDate(v any) time.Time {
 	return time.Unix(int64(seconds), 0)
 }
 
+// tenantsClaim reads the tenants claim. Anything but an array is no tenants. An entry is kept by
+// its id, which must be a non-empty string; an id that two or more entries name drops all of them,
+// whether or not they decode, and so does an entry that does not decode.
 func tenantsClaim(v any) map[string]TenantMembership {
 	tenants := map[string]TenantMembership{}
-	entries, ok := v.(map[string]any)
+	entries, ok := v.([]any)
 	if !ok {
 		return tenants
 	}
-	for id, entry := range entries {
+	named := make(map[string]int, len(entries))
+	for _, entry := range entries {
+		named[tenantID(entry)]++
+	}
+	for _, entry := range entries {
+		id := tenantID(entry)
+		if id == "" || named[id] > 1 {
+			continue
+		}
 		if membership, ok := decodeMembership(entry); ok {
 			tenants[id] = membership
 		}
@@ -203,32 +214,33 @@ func tenantsClaim(v any) map[string]TenantMembership {
 	return tenants
 }
 
-// decodeMembership reads a membership by exact key: encoding/json would match a struct's fields
-// case-insensitively, and read a null array member as an empty string. An absent or null member is
-// unset. Any other wrong type, including a non-string in a role array, makes the membership
-// undecodable. @passflow/node applies the same rules.
+// tenantID is an entry's id when the entry is an object whose id is a string, else "".
+func tenantID(entry any) string {
+	fields, _ := entry.(map[string]any)
+	id, _ := fields["id"].(string)
+	return id
+}
+
+// decodeMembership reads one entry of the tenants claim by exact key: encoding/json would match a
+// struct's fields case-insensitively, and read a null array member as an empty string. An absent or
+// null member is unset, and a null entry in groups is left out. Any other wrong type, including a
+// non-string in a role array, makes the entry undecodable. @passflow/node applies the same rules.
 func decodeMembership(entry any) (TenantMembership, bool) {
 	fields, ok := entry.(map[string]any)
 	if !ok {
 		return TenantMembership{}, false
 	}
 	var m TenantMembership
-	if m.TenantID, ok = optionalString(fields["tenant_id"]); !ok {
+	if m.ID, ok = optionalString(fields["id"]); !ok {
 		return TenantMembership{}, false
 	}
-	if m.TenantName, ok = optionalString(fields["tenant_name"]); !ok {
+	if m.Name, ok = optionalString(fields["name"]); !ok {
 		return TenantMembership{}, false
 	}
-	if m.TenantRoles, ok = optionalStrings(fields["tenant_roles"]); !ok {
+	if m.Roles, ok = optionalStrings(fields["roles"]); !ok {
 		return TenantMembership{}, false
 	}
-	if m.RootGroupID, ok = optionalString(fields["root_group_id"]); !ok {
-		return TenantMembership{}, false
-	}
-	if m.Groups, ok = optionalEntries(fields["groups"], optionalStrings); !ok {
-		return TenantMembership{}, false
-	}
-	if m.GroupNames, ok = optionalEntries(fields["group_names"], optionalString); !ok {
+	if m.Groups, ok = optionalGroups(fields["groups"]); !ok {
 		return TenantMembership{}, false
 	}
 	return m, true
@@ -261,25 +273,37 @@ func optionalStrings(v any) ([]string, bool) {
 	return out, true
 }
 
-// optionalEntries reads a JSON object, leaving out an entry that is null.
-func optionalEntries[V any](v any, read func(any) (V, bool)) (map[string]V, bool) {
+// optionalGroups reads a JSON array of groups, leaving out an entry that is null. A group's members
+// follow the entry's rules: an absent or null id, name or roles is unset, so such a group is kept
+// with ID "".
+func optionalGroups(v any) ([]Group, bool) {
 	if v == nil {
 		return nil, true
 	}
-	entries, ok := v.(map[string]any)
+	items, ok := v.([]any)
 	if !ok {
 		return nil, false
 	}
-	out := make(map[string]V, len(entries))
-	for name, entry := range entries {
-		if entry == nil {
+	out := make([]Group, 0, len(items))
+	for _, item := range items {
+		if item == nil {
 			continue
 		}
-		value, ok := read(entry)
+		fields, ok := item.(map[string]any)
 		if !ok {
 			return nil, false
 		}
-		out[name] = value
+		var g Group
+		if g.ID, ok = optionalString(fields["id"]); !ok {
+			return nil, false
+		}
+		if g.Name, ok = optionalString(fields["name"]); !ok {
+			return nil, false
+		}
+		if g.Roles, ok = optionalStrings(fields["roles"]); !ok {
+			return nil, false
+		}
+		out = append(out, g)
 	}
 	return out, true
 }
