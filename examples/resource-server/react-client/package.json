@@ -10,7 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@passflow/react": "0.17.0",
+    "@passflow/react": "0.64.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
