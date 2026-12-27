@@ -6,10 +6,9 @@ import {
   totpFactor,
   useLogout,
   usePassflow,
-  useSignIn,
   useUpgrade,
 } from '@passflow/react';
-import { type FC, type FormEvent, useEffect, useState, useSyncExternalStore } from 'react';
+import { type FC, useEffect, useState, useSyncExternalStore } from 'react';
 import { ROUTES, type Route, type RouteResult, callRoute, challengeVisibility, formatAuthTime } from './api';
 import { clearLog, log, onUpgradeDiagnostic, readLog, subscribeLog } from './console-log';
 import { apiUrl, missingEnv, passflowAppId, passflowUrl } from './env';
@@ -21,83 +20,23 @@ const SCOPES = ['openid', 'offline', 'email', 'profile', 'tenant:all'];
 // Listed so the dialog leads with TOTP: the SDK ranks a passkey first by default.
 const UPGRADE = { factors: [totpFactor, recoveryCodesFactor], onUpgradeDiagnostic };
 
-const SESSION_EVENTS = [
-  PassflowEvent.SignIn,
-  PassflowEvent.SignOut,
-  PassflowEvent.SessionExpired,
-  PassflowEvent.Refresh,
-  PassflowEvent.TwoFactorRequired,
-];
+// The provider shows this page only between a sign-in and the end of its session, so the page never sees the sign-in.
+const SESSION_EVENTS = [PassflowEvent.Refresh, PassflowEvent.SignOut, PassflowEvent.SessionExpired];
 
-const useSignedIn = (): boolean => {
+const useSessionEventLog = (): void => {
   const passflow = usePassflow();
-  const [signedIn, setSignedIn] = useState(() => passflow.isAuthenticated());
 
   useEffect(() => {
-    setSignedIn(passflow.isAuthenticated());
-    // A SignIn or Refresh payload carries the tokens, so only the event's name is logged.
+    // A Refresh payload carries the tokens, so only the event's name is logged.
     const subscriber: PassflowSubscriber = {
-      onAuthChange: (event) => {
-        log('info', `session event: ${event}`);
-        setSignedIn(passflow.isAuthenticated());
-      },
+      onAuthChange: (event) => log('info', `session event: ${event}`),
     };
     passflow.subscribe(subscriber, SESSION_EVENTS);
     return () => passflow.unsubscribe(subscriber);
   }, [passflow]);
-
-  return signedIn;
 };
 
-const SignInForm: FC = () => {
-  const { fetch: signIn, isLoading, error } = useSignIn();
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const succeeded = await signIn({ email, password }, 'password');
-    if (succeeded) setPassword('');
-    else log('error', 'password sign-in failed');
-  };
-
-  return (
-    <form className='sign-in' aria-label='Sign in' onSubmit={submit}>
-      <label>
-        Email
-        <input
-          type='email'
-          name='email'
-          autoComplete='username'
-          required
-          value={email}
-          onChange={(event) => setEmail(event.target.value)}
-        />
-      </label>
-      <label>
-        Password
-        <input
-          type='password'
-          name='password'
-          autoComplete='current-password'
-          required
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-        />
-      </label>
-      <button type='submit' disabled={isLoading}>
-        Sign in
-      </button>
-      {error ? (
-        <p role='alert' data-testid='sign-in-error'>
-          {error.message}
-        </p>
-      ) : null}
-    </form>
-  );
-};
-
-const SessionPanel: FC<{ signedIn: boolean }> = ({ signedIn }) => {
+const SessionPanel: FC = () => {
   const { fetch: signOut, isLoading } = useLogout();
   const { enabled, status } = useUpgrade();
 
@@ -113,10 +52,6 @@ const SessionPanel: FC<{ signedIn: boolean }> = ({ signedIn }) => {
         <dd data-testid='passflow-url'>{passflowUrl}</dd>
         <dt>API</dt>
         <dd data-testid='api-url'>{apiUrl}</dd>
-        <dt>Session status</dt>
-        <dd role='status' data-testid='session-status'>
-          {signedIn ? 'Signed in' : 'Signed out'}
-        </dd>
         <dt>Upgrade handling</dt>
         <dd data-testid='upgrade-enabled'>{enabled ? 'installed' : 'not installed'}</dd>
         <dt>Upgrade state</dt>
@@ -124,26 +59,18 @@ const SessionPanel: FC<{ signedIn: boolean }> = ({ signedIn }) => {
           {status}
         </dd>
       </dl>
-      {signedIn ? (
-        <button type='button' disabled={isLoading} onClick={() => void signOut()}>
-          Sign out
-        </button>
-      ) : (
-        <SignInForm />
-      )}
+      <button type='button' disabled={isLoading} onClick={() => void signOut()}>
+        Sign out
+      </button>
     </section>
   );
 };
 
-const RouteCard: FC<{ route: Route; signedIn: boolean }> = ({ route, signedIn }) => {
+const RouteCard: FC<{ route: Route }> = ({ route }) => {
   const passflow = usePassflow();
   const [result, setResult] = useState<RouteResult | null>(null);
   const [busy, setBusy] = useState(false);
   const name = `${route.method} ${route.path}`;
-
-  // A result from the previous session must not read as this session's: the
-  // browser run compares `/me`'s auth_time across a sign-out.
-  useEffect(() => setResult(null), [signedIn]);
 
   const send = async () => {
     setBusy(true);
@@ -217,17 +144,17 @@ const ConsolePane: FC = () => {
 };
 
 const Client: FC = () => {
-  const signedIn = useSignedIn();
+  useSessionEventLog();
 
   return (
     <main>
       <h1>Passflow resource server client</h1>
-      <SessionPanel signedIn={signedIn} />
+      <SessionPanel />
       <section aria-labelledby='routes-heading'>
         <h2 id='routes-heading'>Routes</h2>
         <div className='routes'>
           {ROUTES.map((route) => (
-            <RouteCard key={route.id} route={route} signedIn={signedIn} />
+            <RouteCard key={route.id} route={route} />
           ))}
         </div>
       </section>
@@ -248,6 +175,7 @@ export const App: FC = () => {
     );
   }
 
+  // The provider asks for the sign-in itself, with the SDK's form, and renders `Client` only for a signed-in user.
   return (
     <PassflowProvider url={passflowUrl} appId={passflowAppId} scopes={SCOPES} backend={apiUrl} upgrade={UPGRADE}>
       <Client />

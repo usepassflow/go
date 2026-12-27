@@ -45,18 +45,6 @@ pre,
   overflow: auto;
 }
 
-.sign-in {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: var(--space-2);
-}
-
-.sign-in label {
-  display: grid;
-  gap: var(--space-1);
-}
-
 .routes {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(var(--route-min-width), 1fr));
