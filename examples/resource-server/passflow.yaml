@@ -45,7 +45,7 @@ security:
     - admin
 
 storage:
-  default:
+  apps:
     type: sql
     sql:
       type: sqlite
