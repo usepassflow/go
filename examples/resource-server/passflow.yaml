@@ -97,7 +97,6 @@ email_templates:
 
 passkey:
   id: localhost
-  name: Passflow examples
   display_name: Passflow examples
   registration:
     user_verification: discouraged
