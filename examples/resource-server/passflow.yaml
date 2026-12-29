@@ -99,7 +99,6 @@ passkey:
   id: localhost
   name: Passflow examples
   display_name: Passflow examples
-  id_field: email
   registration:
     user_verification: discouraged
     authenticator_attachment: any
