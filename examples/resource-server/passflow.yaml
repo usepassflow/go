@@ -36,10 +36,8 @@ security:
       parallelism: 2
       key_length: 32
   password_policy:
-    restrict_min_password_length: true
     min_password_length: 8
     reject_compromised: false
-    enforce_password_strength: none
   management_roles:
     - owner
     - admin
@@ -101,5 +99,3 @@ passkey:
   registration:
     user_verification: discouraged
     authenticator_attachment: any
-    discoverable_key: preferred
-    attestation_metadata: preferred
