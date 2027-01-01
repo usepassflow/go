@@ -43,7 +43,7 @@ docker compose up
 
 (cd node-express && pnpm install && PASSFLOW_ISSUER=http://localhost:8765 PASSFLOW_AUDIENCE=<app A> pnpm start)
 
-# 4. The browser client. Set VITE_PASSFLOW_APP_ID to app A, and VITE_API_URL to the API under test.
+# 4. The browser app. Set VITE_PASSFLOW_APP_ID to app A, and VITE_API_URL to the API under test.
 cd react-client
 cp .env.example .env.local
 pnpm install && pnpm dev
